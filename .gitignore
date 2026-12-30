@@ -1,0 +1,25 @@
+# Compiled binaries & backups
+*.exe
+*.exe~
+*.dll
+*.syso
+*.zip
+
+# Core binaries (download separately from official releases)
+/core/*.exe
+/core/*.dll
+
+# Runtime & personal configuration
+/config/settings.json
+/config/mihomo.yaml
+/config/.ui-url
+/config/cache.db
+/config/geoip.dat
+/config/geosite.dat
+/config/GeoIP.dat
+/config/GeoSite.dat
+
+# Legacy root-level runtime files
+/settings.json
+/mihomo.yaml
+/.ui-url

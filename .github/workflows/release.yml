@@ -1,0 +1,134 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache-dependency-path: src/go.mod
+
+      - name: Generate Windows icon resource (.syso)
+        working-directory: src
+        env:
+          CGO_ENABLED: '0'
+        run: go run ./cmd/icosyso -ico ..\icons\app.ico -out rsrc_windows_amd64.syso
+
+      - name: Vet & Test
+        working-directory: src
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go test -v ./...
+
+      - name: Build launcher
+        working-directory: src
+        env:
+          CGO_ENABLED: '0'
+        run: go build -ldflags "-H=windowsgui -s -w" -o ..\mihomo-app-router.exe .
+
+      - name: Download official Mihomo core & Wintun driver
+        id: deps
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmpDir = Join-Path $env:RUNNER_TEMP 'mar-deps'
+          New-Item -ItemType Directory -Force -Path $tmpDir, 'dist-full\core' | Out-Null
+
+          $headers = @{
+            'Accept'     = 'application/vnd.github+json'
+            'User-Agent' = 'mihomo-app-router-ci'
+          }
+          if ($env:GH_TOKEN) {
+            $headers['Authorization'] = "Bearer $env:GH_TOKEN"
+          }
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest' -Headers $headers
+          $mihomoTag = $release.tag_name
+          "mihomo_tag=$mihomoTag" >> $env:GITHUB_OUTPUT
+
+          $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-compatible-v.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-v.*\.zip$' } | Select-Object -First 1
+          }
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64.*\.zip$' } | Select-Object -First 1
+          }
+          if (-not $asset) {
+            throw "Could not find windows-amd64 mihomo zip asset in release $mihomoTag"
+          }
+
+          $mihomoZip = Join-Path $tmpDir 'mihomo.zip'
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $mihomoZip
+          $mihomoExtract = Join-Path $tmpDir 'mihomo'
+          Expand-Archive -Path $mihomoZip -DestinationPath $mihomoExtract -Force
+          $exe = Get-ChildItem -Path $mihomoExtract -Recurse -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'No .exe found inside mihomo archive' }
+          Copy-Item -Path $exe.FullName -Destination 'dist-full\core\mihomo.exe' -Force
+
+          $wintunZip = Join-Path $tmpDir 'wintun.zip'
+          Invoke-WebRequest -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintunZip
+          $wintunExtract = Join-Path $tmpDir 'wintun'
+          Expand-Archive -Path $wintunZip -DestinationPath $wintunExtract -Force
+          $dll = Get-ChildItem -Path $wintunExtract -Recurse -Filter 'wintun.dll' | Where-Object { $_.FullName -match '[\\/]amd64[\\/]wintun\.dll$' } | Select-Object -First 1
+          if (-not $dll) { throw 'No amd64 wintun.dll found inside Wintun archive' }
+          Copy-Item -Path $dll.FullName -Destination 'dist-full\core\wintun.dll' -Force
+
+          Write-Host "Bundled mihomo $mihomoTag ($($asset.name)) and wintun 0.14.1"
+
+      - name: Package full & lite release archives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Full out-of-the-box package (bundles official mihomo.exe + wintun.dll)
+          New-Item -ItemType Directory -Force -Path dist-full\config | Out-Null
+          Copy-Item mihomo-app-router.exe, README.md, LICENSE, THIRD_PARTY_LICENSES.txt dist-full\
+          Copy-Item config\launcher.ini dist-full\config\launcher.ini
+          Compress-Archive -Path dist-full\* -DestinationPath mihomo-app-router-full-windows-amd64.zip -Force
+
+          # Lite launcher-only package
+          New-Item -ItemType Directory -Force -Path dist-lite\config, dist-lite\core | Out-Null
+          Copy-Item mihomo-app-router.exe, README.md, LICENSE, THIRD_PARTY_LICENSES.txt dist-lite\
+          Copy-Item config\launcher.ini dist-lite\config\launcher.ini
+          if (Test-Path core\.gitkeep) { Copy-Item core\.gitkeep dist-lite\core\.gitkeep }
+          Compress-Archive -Path dist-lite\* -DestinationPath mihomo-app-router-lite-windows-amd64.zip -Force
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mihomo-app-router-windows-amd64
+          path: |
+            mihomo-app-router-full-windows-amd64.zip
+            mihomo-app-router-lite-windows-amd64.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            mihomo-app-router-full-windows-amd64.zip
+            mihomo-app-router-lite-windows-amd64.zip
+          body: |
+            ## 下载说明
+            - **`mihomo-app-router-full-windows-amd64.zip`（推荐 · 开箱即用）**：已内置官方 [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) (`${{ steps.deps.outputs.mihomo_tag }}`, GPL-3.0) 与 [Wintun](https://www.wintun.net/) (`0.14.1`, GPL-2.0)，解压后直接双击 `mihomo-app-router.exe` 即可使用。
+            - **`mihomo-app-router-lite-windows-amd64.zip`（精简版）**：仅含轻量启动器外壳，适合自备或已安装内核的老用户升级覆盖。
+
+            详见包内 `README.md` 与 `THIRD_PARTY_LICENSES.txt`。

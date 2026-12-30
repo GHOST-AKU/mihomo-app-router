@@ -1,0 +1,19 @@
+Third-Party Components Notice
+=============================
+
+The source repository of Mihomo App Router does NOT commit third-party
+binaries. The optional out-of-the-box Release archive
+(`mihomo-app-router-full-windows-amd64.zip`) bundles the following unmodified
+official upstream binaries for convenience:
+
+1. MetaCubeX/mihomo (core/mihomo.exe)
+   - License: GNU General Public License v3.0 (GPL-3.0)
+   - Source:  https://github.com/MetaCubeX/mihomo
+   - License: https://github.com/MetaCubeX/mihomo/blob/Meta/LICENSE
+
+2. Wintun (core/wintun.dll)
+   - License: GNU General Public License v2.0 (GPL-2.0)
+   - Website: https://www.wintun.net/
+   - Source:  https://git.zx2c4.com/wintun/about/
+
+Both components remain under their respective original licenses and copyrights.
