@@ -8,7 +8,7 @@
 
 # Mihomo App Router
 
-一个极简、超轻量的 Windows **按文件夹分流** 代理启动器，基于 **Mihomo** 内核与 **Wintun** 虚拟网卡。
+一个极简、轻量的 Windows **按文件夹分流** 代理启动器，基于 **Mihomo** 内核与 **Wintun** 虚拟网卡。
 
 适合已经拥有现成上游代理端口（如本地代理客户端、局域网软路由 / 旁路由或多端口出口）的用户：**只接管你选中的程序目录，其余所有软件直连并使用系统自带 DNS**。
 
@@ -69,8 +69,8 @@ Mihomo-App-Router/
 │   ├── mihomo.exe         # 官方 Mihomo 内核
 │   └── wintun.dll         # 官方 Wintun 驱动 (amd64)
 ├── icons/                 # 应用图标（双主题）
-│   ├── icon-light.svg     # 浅色版 / 清透冰晶（主图标）
-│   ├── icon-dark.svg      # 深色版 / 暗黑曜石
+│   ├── icon-light.svg     # 浅色版 （主图标）
+│   ├── icon-dark.svg      # 深色版 
 │   └── app.ico            # 多尺寸 Windows 图标（16/32/48/256px，嵌入 exe）
 └── src/                   # Go + 前端源码
     ├── build.ps1          # 一键生成资源、测试并编译脚本
