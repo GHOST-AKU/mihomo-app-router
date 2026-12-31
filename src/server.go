@@ -51,6 +51,7 @@ func (ws *WebServer) Handler() http.Handler {
 	mux.HandleFunc("/api/state", ws.handleState)
 	mux.HandleFunc("/api/settings", ws.handleSettings)
 	mux.HandleFunc("/api/pick-folder", ws.handlePickFolder)
+	mux.HandleFunc("/api/pick-file", ws.handlePickFile)
 	mux.HandleFunc("/api/core/start", ws.handleCoreStart)
 	mux.HandleFunc("/api/core/stop", ws.handleCoreStop)
 	mux.HandleFunc("/api/core/restart", ws.handleCoreRestart)
@@ -172,6 +173,33 @@ func (ws *WebServer) handlePickFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, canceled, err := PickFolder("选择需要代理的应用文件夹")
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+		})
+		return
+	}
+	if canceled {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"canceled": true,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"canceled": false,
+		"path":     path,
+		"stat":     InspectFolder(path),
+	})
+}
+
+func (ws *WebServer) handlePickFile(w http.ResponseWriter, r *http.Request) {
+	if !ws.requirePOST(w, r) {
+		return
+	}
+	path, canceled, err := PickExeFile("选择需要代理的单个程序 (.exe)")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"ok":    false,

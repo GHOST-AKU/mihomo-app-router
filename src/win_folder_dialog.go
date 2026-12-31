@@ -40,6 +40,7 @@ const (
 	fosPickFolders     = 0x00000020
 	fosForceFileSystem = 0x00000040
 	fosPathMustExist   = 0x00000800
+	fosFileMustExist   = 0x00001000
 
 	sigdnFileSysPath = 0x80058000
 
@@ -53,12 +54,26 @@ type comObject struct {
 	vtbl *[32]uintptr
 }
 
+type comDlgFilterSpec struct {
+	Name *uint16
+	Spec *uint16
+}
+
 var folderDialogMu sync.Mutex
 
 // PickFolder opens the native Windows Explorer folder picker dialog.
 func PickFolder(title string) (string, bool, error) {
+	return pickPathDialog(title, true)
+}
+
+// PickExeFile opens the native Windows Explorer file picker dialog filtered to .exe files.
+func PickExeFile(title string) (string, bool, error) {
+	return pickPathDialog(title, false)
+}
+
+func pickPathDialog(title string, pickFolder bool) (string, bool, error) {
 	if !folderDialogMu.TryLock() {
-		return "", false, fmt.Errorf("文件夹选择对话框已打开")
+		return "", false, fmt.Errorf("文件或文件夹选择对话框已打开")
 	}
 	defer folderDialogMu.Unlock()
 
@@ -102,11 +117,34 @@ func PickFolder(title string) (string, bool, error) {
 			ch <- result{err: fmt.Errorf("GetOptions 失败: 0x%08x", uint32(hr))}
 			return
 		}
-		opts |= fosPickFolders | fosForceFileSystem | fosPathMustExist
+		if pickFolder {
+			opts |= fosPickFolders | fosForceFileSystem | fosPathMustExist
+		} else {
+			opts &^= fosPickFolders
+			opts |= fosForceFileSystem | fosPathMustExist | fosFileMustExist
+		}
 		hr, _, _ = syscall.SyscallN(dialog.vtbl[9], uintptr(unsafe.Pointer(dialog)), uintptr(opts)) // SetOptions
 		if uint32(hr) != hrSOk {
 			ch <- result{err: fmt.Errorf("SetOptions 失败: 0x%08x", uint32(hr))}
 			return
+		}
+
+		if !pickFolder {
+			exeName, _ := syscall.UTF16PtrFromString("可执行程序 (*.exe)")
+			exeSpec, _ := syscall.UTF16PtrFromString("*.exe")
+			allName, _ := syscall.UTF16PtrFromString("所有文件 (*.*)")
+			allSpec, _ := syscall.UTF16PtrFromString("*.*")
+			filters := []comDlgFilterSpec{
+				{Name: exeName, Spec: exeSpec},
+				{Name: allName, Spec: allSpec},
+			}
+			_, _, _ = syscall.SyscallN(dialog.vtbl[4], uintptr(unsafe.Pointer(dialog)), uintptr(len(filters)), uintptr(unsafe.Pointer(&filters[0]))) // SetFileTypes
+			_, _, _ = syscall.SyscallN(dialog.vtbl[5], uintptr(unsafe.Pointer(dialog)), 1)                                                            // SetFileTypeIndex (1-based)
+			runtime.KeepAlive(exeName)
+			runtime.KeepAlive(exeSpec)
+			runtime.KeepAlive(allName)
+			runtime.KeepAlive(allSpec)
+			runtime.KeepAlive(filters)
 		}
 
 		if title != "" {
@@ -121,7 +159,11 @@ func PickFolder(title string) (string, bool, error) {
 			return
 		}
 		if uint32(hr) != hrSOk {
-			ch <- result{err: fmt.Errorf("打开文件夹对话框失败: 0x%08x", uint32(hr))}
+			label := "打开文件对话框失败"
+			if pickFolder {
+				label = "打开文件夹对话框失败"
+			}
+			ch <- result{err: fmt.Errorf("%s: 0x%08x", label, uint32(hr))}
 			return
 		}
 

@@ -33,10 +33,11 @@ type FolderRule struct {
 	UpstreamID string `json:"upstream_id"`
 }
 
-// FolderStat holds runtime inspection info for a folder rule.
+// FolderStat holds runtime inspection info for a folder or single .exe rule.
 type FolderStat struct {
 	Path      string `json:"path"`
 	Exists    bool   `json:"exists"`
+	IsFile    bool   `json:"isFile,omitempty"`
 	ExeCount  int    `json:"exeCount"`
 	Truncated bool   `json:"truncated"`
 }
@@ -320,6 +321,57 @@ func FolderToProcessPathRegex(folder string) string {
 	return `(?i)^` + strings.Join(parts, `[\\/]`) + `[\\/].+$`
 }
 
+// IsExeRulePath returns true when path targets a single .exe executable file.
+func IsExeRulePath(path string) bool {
+	clean := NormalizeFolderPath(path)
+	if clean == "" {
+		return false
+	}
+	return strings.EqualFold(filepath.Ext(clean), ".exe")
+}
+
+// ExeToProcessPathRegex builds a case-insensitive RE2 regex matching a single
+// executable file path exactly, while avoiding commas and literal parentheses
+// that would break Mihomo's rule / AND((...)) parser.
+func ExeToProcessPathRegex(exePath string) string {
+	clean := NormalizeFolderPath(exePath)
+	if clean == "" {
+		return ""
+	}
+	rawParts := strings.FieldsFunc(clean, func(r rune) bool {
+		return r == '\\' || r == '/'
+	})
+	if len(rawParts) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(rawParts))
+	for _, seg := range rawParts {
+		if seg == "" {
+			continue
+		}
+		q := regexp.QuoteMeta(seg)
+		q = strings.ReplaceAll(q, `\(`, `\x28`)
+		q = strings.ReplaceAll(q, `\)`, `\x29`)
+		q = strings.ReplaceAll(q, `(`, `\x28`)
+		q = strings.ReplaceAll(q, `)`, `\x29`)
+		q = strings.ReplaceAll(q, `,`, `\x2c`)
+		parts = append(parts, q)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return `(?i)^` + strings.Join(parts, `[\\/]`) + `$`
+}
+
+// RuleToProcessPathRegex builds a PROCESS-PATH-REGEX for either a single .exe
+// file (exact match) or a directory (recursive match).
+func RuleToProcessPathRegex(path string) string {
+	if IsExeRulePath(path) {
+		return ExeToProcessPathRegex(path)
+	}
+	return FolderToProcessPathRegex(path)
+}
+
 // yamlSingleQuote wraps s in YAML single quotes, escaping internal single quotes.
 func yamlSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
@@ -516,6 +568,7 @@ func GenerateMihomoYAML(s Settings, controllerAddr, dnsAddr, secret string) stri
 
 	type resolvedFolder struct {
 		normPath string
+		isFile   bool
 		regex    string
 		upstream UpstreamConfig
 	}
@@ -525,7 +578,7 @@ func GenerateMihomoYAML(s Settings, controllerAddr, dnsAddr, secret string) stri
 			continue
 		}
 		norm := NormalizeFolderPath(f.Path)
-		rx := FolderToProcessPathRegex(norm)
+		rx := RuleToProcessPathRegex(norm)
 		if rx == "" {
 			continue
 		}
@@ -535,13 +588,17 @@ func GenerateMihomoYAML(s Settings, controllerAddr, dnsAddr, secret string) stri
 		}
 		resolved = append(resolved, resolvedFolder{
 			normPath: norm,
+			isFile:   IsExeRulePath(norm),
 			regex:    rx,
 			upstream: up,
 		})
 	}
 
-	// Sort deeper subfolders ahead of parent folders so nested overrides win.
+	// Sort single .exe rules ahead of folder rules, and deeper subfolders ahead of parent folders.
 	sort.SliceStable(resolved, func(i, j int) bool {
+		if resolved[i].isFile != resolved[j].isFile {
+			return resolved[i].isFile
+		}
 		return len(resolved[i].normPath) > len(resolved[j].normPath)
 	})
 
@@ -558,9 +615,18 @@ func GenerateMihomoYAML(s Settings, controllerAddr, dnsAddr, secret string) stri
 	return b.String()
 }
 
-// InspectFolder checks whether folder exists and counts .exe files inside it.
+// InspectFolder checks whether a folder or single .exe rule exists and counts .exe files.
 func InspectFolder(folder string) FolderStat {
 	stat := FolderStat{Path: folder}
+	if IsExeRulePath(folder) {
+		stat.IsFile = true
+		info, err := os.Stat(folder)
+		if err == nil && !info.IsDir() {
+			stat.Exists = true
+			stat.ExeCount = 1
+		}
+		return stat
+	}
 	info, err := os.Stat(folder)
 	if err != nil || !info.IsDir() {
 		return stat

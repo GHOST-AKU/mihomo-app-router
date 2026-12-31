@@ -768,18 +768,19 @@ window.__MAR_FAVICONS = {
     </div>
 
     <div class="col-right">
-      <!-- Card 2: Folder Rules -->
+      <!-- Card 2: Folder & Single EXE Rules -->
       <section class="card">
         <div class="card-header">
           <div>
-            <h2>代理文件夹</h2>
-            <div class="hint">目录及子目录内程序走绑定策略；支持 ↑ / ↓ 或拖动 ⋮⋮ 排序，嵌套子目录优先于父目录生效。</div>
+            <h2>代理文件夹 / 单程序</h2>
+            <div class="hint">可添加程序目录（含子目录）或单个 .exe 文件；支持 ↑ / ↓ 或拖动 ⋮⋮ 排序，单程序规则优先于目录，深层子目录优先于父目录。</div>
           </div>
         </div>
         <div class="add-row">
           <button class="btn-primary" onclick="pickFolder()">+ 选择文件夹</button>
-          <input id="manualFolder" class="grow" type="text" placeholder="或直接输入 / 粘贴程序所在文件夹路径" onkeydown="if(event.key==='Enter')addManualFolder()" />
-          <select id="defaultNewUpstream" class="policy-select" title="新添加目录默认绑定的策略"></select>
+          <button class="btn-primary" onclick="pickExeFile()">+ 选择 .exe</button>
+          <input id="manualFolder" class="grow" type="text" placeholder="或直接输入 / 粘贴文件夹或 .exe 完整路径" onkeydown="if(event.key==='Enter')addManualFolder()" />
+          <select id="defaultNewUpstream" class="policy-select" title="新添加规则默认绑定的策略"></select>
           <button onclick="addManualFolder()">添加</button>
         </div>
         <div id="folderList" class="folder-list"></div>
@@ -895,12 +896,19 @@ function normLower(p) {
   return (p || '').replace(/\//g, '\\').replace(/[\\]+$/, '').toLowerCase();
 }
 
-function isFolderCovered(dir) {
-  if (!dir || !state || !state.settings || !state.settings.folders) return false;
-  const nd = normLower(dir);
+function isExePath(p) {
+  return normLower(p).endsWith('.exe');
+}
+
+function isProcessCovered(procPath) {
+  if (!procPath || !state || !state.settings || !state.settings.folders) return false;
+  const np = normLower(procPath);
+  const nd = normLower(dirOf(procPath));
   return state.settings.folders.some(f => {
     const nf = normLower(f.path);
-    return nf && (nd === nf || nd.startsWith(nf + '\\'));
+    if (!nf) return false;
+    if (isExePath(nf)) return np === nf;
+    return nd && (nd === nf || nd.startsWith(nf + '\\'));
   });
 }
 
@@ -1352,7 +1360,7 @@ function renderFolders() {
   }
 
   if (folders.length === 0) {
-    list.innerHTML = '<div class="empty">暂未添加目录，点击上方「+ 选择文件夹」添加需要走代理的程序目录</div>';
+    list.innerHTML = '<div class="empty">暂未添加规则，点击上方「+ 选择文件夹」或「+ 选择 .exe」添加需要走代理的程序或目录</div>';
     return;
   }
 
@@ -1445,8 +1453,17 @@ function renderFolders() {
     downBtn.onclick = () => moveFolder(idx, 1);
 
     const st = statsMap[normLower(f.path)];
+    const isFileRule = (st && st.isFile) || isExePath(f.path);
     const statBadge = document.createElement('span');
-    if (st && st.exists) {
+    if (isFileRule) {
+      if (st && st.exists) {
+        statBadge.className = 'badge badge-admin';
+        statBadge.textContent = '单程序';
+      } else {
+        statBadge.className = 'badge badge-warn';
+        statBadge.textContent = '文件不存在';
+      }
+    } else if (st && st.exists) {
       statBadge.className = 'badge badge-stopped';
       statBadge.textContent = `${st.exeCount}${st.truncated ? '+' : ''} exe`;
     } else {
@@ -1586,7 +1603,7 @@ async function saveSettings(apply = true, silentFolder = false) {
   if (data.restarted) {
     showToast('已保存并重启内核生效');
   } else if (silentFolder) {
-    showToast('文件夹规则已保存');
+    showToast('代理规则已保存');
   } else {
     showToast('设置已保存');
   }
@@ -1597,7 +1614,7 @@ async function addFolderPath(path) {
   if (!p) return;
   const key = normLower(p);
   if ((state.settings.folders || []).some(f => normLower(f.path) === key)) {
-    showToast('该文件夹已在列表中', 'err');
+    showToast('该路径已在列表中', 'err');
     return;
   }
   const sel = document.getElementById('defaultNewUpstream');
@@ -1611,6 +1628,16 @@ async function pickFolder() {
   const { data } = await api('/api/pick-folder', { method: 'POST' });
   if (!data.ok) {
     showToast(data.error || '打开文件夹选择器失败', 'err');
+    return;
+  }
+  if (data.canceled || !data.path) return;
+  await addFolderPath(data.path);
+}
+
+async function pickExeFile() {
+  const { data } = await api('/api/pick-file', { method: 'POST' });
+  if (!data.ok) {
+    showToast(data.error || '打开文件选择器失败', 'err');
     return;
   }
   if (data.canceled || !data.path) return;
@@ -1765,12 +1792,21 @@ function renderConnections() {
     txt.textContent = procPath || '(未知进程)';
     wrap.appendChild(txt);
     const dir = dirOf(m.processPath);
-    if (dir && !isFolderCovered(dir)) {
-      const btn = document.createElement('button');
-      btn.className = 'btn-sm';
-      btn.textContent = '+ 加入此目录';
-      btn.onclick = () => addFolderPath(dir);
-      wrap.appendChild(btn);
+    if (m.processPath && !isProcessCovered(m.processPath)) {
+      if (dir) {
+        const btnDir = document.createElement('button');
+        btnDir.className = 'btn-sm';
+        btnDir.textContent = '+ 加入此目录';
+        btnDir.onclick = () => addFolderPath(dir);
+        wrap.appendChild(btnDir);
+      }
+      if (isExePath(m.processPath)) {
+        const btnExe = document.createElement('button');
+        btnExe.className = 'btn-sm';
+        btnExe.textContent = '+ 仅此程序';
+        btnExe.onclick = () => addFolderPath(m.processPath);
+        wrap.appendChild(btnExe);
+      }
     }
     tdProc.appendChild(wrap);
 
